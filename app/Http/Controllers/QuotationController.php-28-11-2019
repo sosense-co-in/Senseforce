@@ -1,0 +1,734 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Customer;
+use App\Mail\QuotationEmail;
+use App\Notifications\NewQuotationGenerated;
+use App\Quotation;
+use App\QuotationEmail as AppQuotationEmail;
+use App\QuotationItem;
+use App\QuotationRevised;
+use App\QuotationTC;
+use App\QuotationTCS;
+use App\RevisedQtnItem;
+use App\RevisedQtnTCS;
+use Carbon\Carbon;
+use Illuminate\Http\Request;
+use Illuminate\Mail\Mailer;
+use Notification;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Validator;
+use PDF;
+use Swift_Mailer;
+use Swift_SmtpTransport;
+use Swift_Attachment;
+use Swift_Message;
+use Illuminate\Support\Facades\Crypt;
+
+class QuotationController extends Controller
+{
+    /**
+     * Display a listing of the resource.
+     *
+     * @return \Illuminate\Http\Response
+     */
+    public function index()
+    {
+        // $qtn_no = Quotation::latest()->first()->quotation_no;
+        // dd($qtn_no+1);
+        if (Auth::user()->hasAnyRole(['Admin','Manager'])) {
+            $quotations = Quotation::with(['customer'])->orderBy('created_at', 'desc')->get();
+        } else {
+            $quotations = Quotation::where('created_by', Auth::user()->id)->with(['customer'])->orderBy('created_at', 'desc')->get();
+        }
+
+        return view('quotation.index', compact('quotations'));
+    }
+
+    /**
+     * Show the form for creating a new resource.
+     *
+     * @return \Illuminate\Http\Response
+     */
+    public function create()
+    {
+        $qtn = Quotation::latest()->first();
+
+        $last_qtn = $qtn->quotation_no ?? 0000;
+
+        $new_qtn = str_pad(substr($last_qtn, -4) + 1, 4, 0, STR_PAD_LEFT);
+        // dd($new_qtn);
+        // PVIPL/PRI/JAN/2018-19/001
+        $fname = Auth::user()->first_name;
+        // dd($fname);
+        $term = strtoupper(substr($fname, 0, 3));
+        if ($fname == 'Poonam') {
+            $term = 'PNM';
+        }
+        // dd($term);
+
+        $date = Carbon::now();
+        $ref_no = 'PVIPL/'.$term.'/'.$date->format('M').'/'.($date->format('Y')-1).'-'.$date->format('y').'/'.$new_qtn;
+
+        // dd($ref_no);
+        $tc = QuotationTC::all();
+        return view('quotation.create', compact('tc', 'ref_no'));
+    }
+
+    /**
+     * Store a newly created resource in storage.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @return \Illuminate\Http\Response
+     */
+
+
+    public function createRevised($id)
+    {
+        // return $id;
+
+
+
+
+        $quotation = Quotation::where('id', $id)->with(['customer','user','tc','items'])->first();
+        // dd($quotation->revision);
+        $original_id = $quotation->id;
+        $qtn_no = $quotation->quotation_no;
+        $last_qtn = $qtn_no.'-R0';
+
+        if (count($quotation->revision) != 0) {
+            $quotation = QuotationRevised::with(['customer','user','tc','items'])->latest()->first();
+            // dd($quotation);
+            $last_qtn = $quotation->quotation_no;
+        }
+
+        $revision = str_pad(substr($last_qtn, -1) + 1, 1, 0, STR_PAD_LEFT);
+        $ref_no = $qtn_no.'-R'.$revision;
+        // dd($ref_no);
+
+        $revised = 1;
+        $tc = QuotationTC::all();
+        return view('quotation.edit', compact('tc', 'ref_no', 'quotation', 'revised', 'original_id'));
+    }
+    public function store(Request $request)
+    {
+        // dd($request->quotation_id);
+        // $days = $request->validity;
+        // $date = Carbon::create($qdate);
+
+        // dd($request->note);
+
+
+        $customer_id = $request->customer;
+        $user = Auth::user();
+        //create quotation
+
+        if ($request->revised != 1) {
+            $request->validate([
+                'quotation_date'=>'required',
+                'validity'=>'required|numeric',
+                'subject'=>'required',
+                'item_desc.*'=>'required',
+                'cost_per_unit.*'=>'required|numeric',
+                'quantity.*'=>'required|numeric',
+                'total_cost.*'=>'required|numeric',
+            ], [
+                'item_desc.0.required'=>'Please add item description',
+                'cost_per_unit.0.required'=>'Please add item Cost Per Unit',
+                'quantity.0.required'=>'Please add item Qty',
+                'total_cost.0.required'=>'Please add item Total Cost
+                ',
+                'cost_per_unit.0.numeric'=>'Cost Per Unit must be numeric',
+                'quantity.0.numeric'=>'item Qty must be numeric',
+                'total_cost.0.numeric'=>'item Total Cost must be numeric
+                ',
+            ]);
+
+
+            if ($request->radio == 1) {
+                $request->validate([
+                    'customer'=>'required',
+                ]);
+                $customer_id = $request->customer;
+            } else {
+                $request->validate([
+
+                    'company_name'=>'required',
+                    'contact_name'=>'required',
+                    'mobile_no'=>'required|digits:10',
+                    'email'=>'nullable|email',
+                    'address'=>'required',
+                ]);
+                //create customer if not exist
+                $data = new Customer();
+
+                $data->company_name = $request->company_name;
+                $data->contact_PersonName = $request->contact_name;
+                $data->mobile_no = $request->mobile_no;
+                $data->email_id = $request->email;
+                $data->address = $request->address;
+                $data->created_by = $user->id;
+
+                $data->save();
+            }
+
+            $quotation = Quotation::create([
+                'subject'=>$request->subject,
+                'quotation_no'=>$request->quotation_no,
+                'date'=>$request->quotation_date,
+                'validity'=>$request->validity,
+                'note'=>$request->note,
+                'fk_cust_id'=>$data->id ?? $customer_id,
+                'created_by'=>$user->id,
+            ]);
+
+
+            for ($i=0; $i < count($request->item_desc); $i++) {
+                if ($request->item_desc[$i] != null) {
+                    $test = QuotationItem::create([
+                        'quotation_id'=>$quotation->id,
+                        'item_desc'=>$request->item_desc[$i],
+                        'cost_per_unit'=>$request->cost_per_unit[$i],
+                        'qty'=>$request->quantity[$i],
+                        'total_cost'=>$request->total_cost[$i],
+                    ]);
+                }
+            }
+
+            if ($request->tc != null) {
+                foreach ($request->tc as $value) {
+                    $qtc = QuotationTC::find($value);
+
+
+                    $test = QuotationTCS::create([
+                        'quotation_id'=>$quotation->id,
+                        'tc_name'=>$qtc->name,
+                        'tc_desc'=>$qtc->description,
+                        'tc_id'=>$qtc->id
+                    ]);
+                }
+                // $quotation->tc()->sync($request->tc);
+            }
+            flash()->success('Quotation has been Created.');
+            return redirect()->route('quotations.show', $quotation->id);
+        } else {
+            $request->validate([
+
+                'company_name'=>'required',
+                'contact_name'=>'required',
+                'mobile_no'=>'required|digits:10',
+                'email'=>'required|email',
+                'address'=>'required',
+            ]);
+            $customer = Customer::findOrFail($request->cust_id);
+            $customer->update([
+                'company_name'=>$request->company_name,
+                'contact_PersonName'=>$request->contact_name,
+                'mobile_no'=>$request->mobile_no,
+                'email_id'=>$request->email,
+                'address'=>$request->address,
+                'updated_by'=>$user->id,
+            ]);
+
+
+            $quotation_rev = QuotationRevised::create([
+                'subject'=>$request->subject,
+                'quotation_no'=>$request->quotation_no,
+                'quotation_id'=>$request->quotation_id,
+                'date'=>$request->quotation_date,
+                'validity'=>$request->validity,
+                'note'=>$request->note,
+                'fk_cust_id'=>$customer->id,
+                'created_by'=>$user->id,
+            ]);
+
+            // dd($request->item_desc);
+
+            for ($i=0; $i < count($request->item_desc); $i++) {
+                if ($request->item_desc[$i] != null) {
+                    $test = RevisedQtnItem::create([
+                        'quotation_id'=>$quotation_rev->id,
+                        'item_desc'=>$request->item_desc[$i],
+                        'cost_per_unit'=>$request->cost_per_unit[$i],
+                        'qty'=>$request->quantity[$i],
+                        'total_cost'=>$request->total_cost[$i],
+                    ]);
+                }
+            }
+
+            if ($request->tc != null) {
+                foreach ($request->tc as $value) {
+                    $qtc = QuotationTC::find($value);
+
+
+                    $test = RevisedQtnTCS::create([
+                        'quotation_id'=>$quotation_rev->id,
+                        'tc_name'=>$qtc->name,
+                        'tc_desc'=>$qtc->description,
+                        'tc_id'=>$qtc->id
+                    ]);
+                }
+                // $quotation->tc()->sync($request->tc);
+            }
+
+            flash()->success('Revised Quotation has been Created.');
+            return redirect()->route('revision.show', $quotation_rev->id);
+        }
+
+
+        // $managers = $user->employee->managers;
+        // // dd($managers);
+        // // dd($quotation);
+
+        // Notification::send($managers,new NewQuotationGenerated($quotation));
+    }
+
+    /**
+     * Display the specified resource.
+     *
+     * @param  int  $id
+     * @return \Illuminate\Http\Response
+     */
+    public function show($id)
+    {
+        $quotation = Quotation::where('id', $id)->with(['customer','user','tc','items'])->first();
+        // dd($quotation);
+        return view('quotation.view', compact('quotation'));
+    }
+
+    public function showRevised($id)
+    {
+        $quotation = QuotationRevised::where('id', $id)->with(['customer','user','tc','items'])->first();
+        $is_revised = 1;
+        // dd($quotation);
+        return view('quotation.view', compact('quotation', 'is_revised'));
+    }
+
+    /**
+     * Show the form for editing the specified resource.
+     *
+     * @param  int  $id
+     * @return \Illuminate\Http\Response
+     */
+    public function edit($id)
+    {
+        $tc = QuotationTC::all();
+        $quotation = Quotation::where('id', $id)->with(['customer','user','tc','items'])->first();
+        // dd($tc,$quo);
+        return view('quotation.edit', compact('tc', 'quotation'));
+    }
+    public function editRevised($id)
+    {
+        $tc = QuotationTC::all();
+        $quotation = QuotationRevised::where('id', $id)->with(['customer','user','tc','items'])->first();
+        // dd($tc,$quo);
+        $is_revised = 1;
+        return view('quotation.edit', compact('tc', 'quotation', 'is_revised'));
+    }
+
+    /**
+     * Update the specified resource in storage.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @param  int  $id
+     * @return \Illuminate\Http\Response
+     */
+    public function update(Request $request, $id)
+    {
+        // dd($request->all());
+
+
+        $request->validate([
+            'quotation_date'=>'required',
+            'validity'=>'required|numeric',
+
+            'subject'=>'required',
+            'item_desc.*'=>'nullable',
+            'company_name'=>'required',
+            'contact_name'=>'required',
+            'mobile_no'=>'required|digits:10',
+            'email'=>'nullable|email',
+            'address'=>'required',
+            'cost_per_unit.*'=>'nullable|numeric',
+            'quantity.*'=>'nullable|numeric',
+            'total_cost.*'=>'nullable|numeric',
+        ], [
+            'item_desc.0.required'=>'Please add item description',
+            'cost_per_unit.0.required'=>'Please add item Cost Per Unit',
+            'quantity.0.required'=>'Please add item Qty',
+            'total_cost.0.required'=>'Please add item Total Cost
+            ',
+            'cost_per_unit.0.numeric'=>'Cost Per Unit must be numeric',
+            'quantity.0.numeric'=>'item Qty must be numeric',
+            'total_cost.0.numeric'=>'item Total Cost must be numeric
+            ',
+        ]);
+
+        $user = Auth::user();
+
+        if ($request->is_revised == null) {
+            $quotation = Quotation::where('id', $id)->first();
+            $items = QuotationItem::where('quotation_id', $quotation->id)->get();
+            // dd(count($items) == 0);
+            if (count($items) == 0) {
+                $request->validate([
+                    'item_desc.*'=>'required',
+                    'cost_per_unit.*'=>'required|numeric',
+                    'quantity.*'=>'required|numeric',
+                    'total_cost.*'=>'required|numeric',
+                ], [
+                    'item_desc.0.required'=>'Please add item description',
+                    'cost_per_unit.0.required'=>'Please add item Cost Per Unit',
+                    'quantity.0.required'=>'Please add item Qty',
+                    'total_cost.0.required'=>'Please add item Total Cost
+                    ',
+                    'cost_per_unit.0.numeric'=>'Cost Per Unit must be numeric',
+                    'quantity.0.numeric'=>'item Qty must be numeric',
+                    'total_cost.0.numeric'=>'item Total Cost must be numeric
+                    ',
+                ]);
+            }
+            $quotation->customer()->update([
+                'company_name'=>$request->company_name,
+                'contact_PersonName'=>$request->contact_name,
+                'mobile_no'=>$request->mobile_no,
+                'email_id'=>$request->email,
+                'address'=>$request->address,
+                'updated_by'=>$user->id,
+            ]);
+
+
+            $quotation->update([
+                'subject'=>$request->subject,
+                'quotation_no'=>$request->quotation_no,
+                'date'=>$request->quotation_date,
+                'validity'=>$request->validity,
+                'note'=>$request->note,
+                'fk_cust_id'=>$quotation->customer->id,
+                'updated_by'=>$user->id,
+            ]);
+
+
+
+            // $items = QuotationItem::where('quotation_id', $quotation->id)->get();
+            foreach ($items as $key => $value) {
+                $value->delete();
+            }
+
+
+            for ($i=0; $i < count($request->item_desc); $i++) {
+                // dump($request->company_name[$i]);
+
+                if ($request->item_desc[$i] != null) {
+                    $test = QuotationItem::create([
+                        'quotation_id'=>$quotation->id,
+                        'item_desc'=>$request->item_desc[$i],
+                        'cost_per_unit'=>$request->cost_per_unit[$i],
+                        'qty'=>$request->quantity[$i],
+                        'total_cost'=>$request->total_cost[$i],
+                    ]);
+                }
+            }
+            // dd($quotation->tc);
+            $tcs = QuotationTCS::where('quotation_id', $quotation->id)->get();
+            foreach ($tcs as $value) {
+                $value->delete();
+            }
+            if ($request->tc != null) {
+                foreach ($request->tc as $value) {
+                    $qtc = QuotationTC::where('id', $value)->first();
+                    // $qtc->delete();
+                    $test = QuotationTCS::Create([
+                        'quotation_id'=>$quotation->id,
+                        'tc_name'=>$qtc->name,
+                        'tc_desc'=>$qtc->description,
+                        'tc_id'=>$qtc->id
+                    ]);
+                }
+
+                // $quotation->tc()->sync($request->tc);
+            }
+
+            flash()->success('Quotation has been Created.');
+            return redirect()->route('quotations.show', $quotation->id);
+        } else {
+            // dd('revised');
+
+            $quotation = QuotationRevised::where('id', $id)->first();
+            // dd($quotation);
+            $items = RevisedQtnItem::where('quotation_id', $quotation->id)->get();
+            // dd(count($items) == 0);
+            if (count($items) == 0) {
+                $request->validate([
+                    'item_desc.*'=>'required',
+                    'cost_per_unit.*'=>'required|numeric',
+                    'quantity.*'=>'required|numeric',
+                    'total_cost.*'=>'required|numeric',
+                ], [
+                    'item_desc.0.required'=>'Please add item description',
+                    'cost_per_unit.0.required'=>'Please add item Cost Per Unit',
+                    'quantity.0.required'=>'Please add item Qty',
+                    'total_cost.0.required'=>'Please add item Total Cost
+                    ',
+                    'cost_per_unit.0.numeric'=>'Cost Per Unit must be numeric',
+                    'quantity.0.numeric'=>'item Qty must be numeric',
+                    'total_cost.0.numeric'=>'item Total Cost must be numeric
+                    ',
+                ]);
+            }
+            $quotation->customer()->update([
+                'company_name'=>$request->company_name,
+                'contact_PersonName'=>$request->contact_name,
+                'mobile_no'=>$request->mobile_no,
+                'email_id'=>$request->email,
+                'address'=>$request->address,
+                'updated_by'=>$user->id,
+            ]);
+
+
+            $quotation->update([
+                'subject'=>$request->subject,
+                'quotation_no'=>$request->quotation_no,
+                'date'=>$request->quotation_date,
+                'validity'=>$request->validity,
+                'note'=>$request->note,
+                'fk_cust_id'=>$quotation->customer->id,
+                'updated_by'=>$user->id,
+            ]);
+
+
+
+            // $items = QuotationItem::where('quotation_id', $quotation->id)->get();
+            foreach ($items as $key => $value) {
+                $value->delete();
+            }
+
+
+            for ($i=0; $i < count($request->item_desc); $i++) {
+                // dump($request->company_name[$i]);
+
+                if ($request->item_desc[$i] != null) {
+                    $test = RevisedQtnItem::create([
+                        'quotation_id'=>$quotation->id,
+                        'item_desc'=>$request->item_desc[$i],
+                        'cost_per_unit'=>$request->cost_per_unit[$i],
+                        'qty'=>$request->quantity[$i],
+                        'total_cost'=>$request->total_cost[$i],
+                    ]);
+                }
+            }
+            // dd($quotation->tc);
+            $tcs = RevisedQtnTCS::where('quotation_id', $quotation->id)->get();
+            foreach ($tcs as $value) {
+                $value->delete();
+            }
+            if ($request->tc != null) {
+                foreach ($request->tc as $value) {
+                    $qtc = QuotationTC::where('id', $value)->first();
+                    // $qtc->delete();
+                    $test = RevisedQtnTCS::Create([
+                        'quotation_id'=>$quotation->id,
+                        'tc_name'=>$qtc->name,
+                        'tc_desc'=>$qtc->description,
+                        'tc_id'=>$qtc->id
+                    ]);
+                }
+            }
+
+
+            // $managers = $user->employee->managers;
+            // // dd($managers);
+            // // dd($quotation);
+
+            // Notification::send($managers,new NewQuotationGenerated($quotation));
+            flash()->success('Quotation has been Created.');
+            return redirect()->route('revision.show', $quotation->id);
+        }
+    }
+
+    /**
+     * Remove the specified resource from storage.
+     *
+     * @param  int  $id
+     * @return \Illuminate\Http\Response
+     */
+    public function destroy($id)
+    {
+        //
+    }
+
+    public function deleteQtnItem($id)
+    {
+        $item = QuotationItem::where('id', $id)->first();
+        $item->delete();
+        return redirect()->back();
+    }
+
+    public function deleteRevisedQtnItem($id)
+    {
+        $item = RevisedQtnItem::where('id', $id)->first();
+        $item->delete();
+        return redirect()->back();
+    }
+
+    public function download($id)
+    {
+        $quotation = Quotation::where('id', $id)->with(['customer','user','tc','items'])->first();
+        // return view('quotation.download', compact('quotation'));
+        $pdf = PDF::loadView('quotation.download', compact('quotation'));
+        return $pdf->stream('invoice.pdf');
+    }
+    public function downloadRevised($id)
+    {
+        $quotation = QuotationRevised::where('id', $id)->with(['customer','user','tc','items'])->first();
+        // return view('quotation.download', compact('quotation'));
+        $pdf = PDF::loadView('quotation.download', compact('quotation'));
+        return $pdf->stream('invoice.pdf');
+    }
+
+    public function getQuotationDetails(Request $request)
+    {
+        $id = $request->id;
+        $is_revised = $request->is_revised;
+
+        if ($is_revised == 1) {
+            $quotation = QuotationRevised::where('id', $id)->with(['customer'])->first();
+        } else {
+            $quotation = Quotation::where('id', $id)->with(['customer'])->first();
+        }
+
+        // return $quotation;
+        $data = [
+            'quotation_id' => $quotation->id,
+            'quotation_no' => $quotation->quotation_no,
+            'customer_id' => $quotation->customer->id,
+            'customer_email'=> $quotation->customer->email_id,
+            'is_revised'=>$is_revised
+        ];
+        return $data;
+    }
+    public function getQuotations(Request $request)
+    {
+        $cust_id = $request->cust_id;
+        $uid = Auth::user()->id;
+        $quotations = Quotation::where('fk_cust_id', $cust_id)->where('created_by', $uid)->get();
+        return $quotations;
+    }
+
+    public function getRevisedQuotations(Request $request)
+    {
+        // $cust_id = $request->cust_id;
+        $qtn_id = $request->qtn_id;
+        $uid = Auth::user()->id;
+        $quotations = QuotationRevised::where('quotation_id', $qtn_id)->where('created_by', $uid)->get();
+        return $quotations;
+    }
+
+    public function send(Request $request)
+    {
+        $id = $request->id;
+        $subject = $request->subject;
+        $message = $request->message;
+        $cc = $request->cc;
+        $bcc = $request->bcc;
+        $uid = Auth::user()->id;
+        $is_revised = $request->is_revised;
+        // dd(implode(',',$request->cc));
+        // return $request->all();
+
+        try {
+            if ($is_revised == 1) {
+                $quotation = QuotationRevised::where('id', $id)->with(['customer','user','tc','items'])->first();
+            } else {
+                $quotation = Quotation::where('id', $id)->with(['customer','user','tc','items'])->first();
+            }
+
+            $pdf = PDF::loadView('quotation.download', compact('quotation'));
+            $invoice = $pdf->output();
+            // return $quotation;
+            if (Auth::user()->emailConfig != null) {
+                // return 'sdf';
+                $user = Auth::user()->emailConfig;
+                $password = Crypt::decrypt($user->password);
+                $email = $quotation->customer->email_id;
+                $configuration = [
+                    'smtp_host'    => $user->host,
+                    'smtp_port'    => $user->port,
+                    'smtp_username'  => $user->username,
+                    'smtp_password'  => $password,
+                    'smtp_encryption'  => '',
+
+                    'from_email'    => $user->username,
+                    'from_name'    => 'Powervision',
+                   ];
+
+                $mailer = app()->makeWith('user.mailer', $configuration);
+                $email = $quotation->customer->email_id;    
+                $mailer->to($email)
+                        ->cc($cc ?? [])
+                        ->bcc($bcc ?? [])
+                        ->send(new QuotationEmail($invoice, $message, $subject));
+
+                $msg = new Swift_Message();
+                $attach = new Swift_Attachment($invoice, 'invoice.pdf','application/pdf');
+
+                // $body->renderText('emails.quotations',$message);
+                $msg->setSubject($subject)
+                        ->setFrom(array($user->username => 'Powervision'))
+                        ->setTo(array(
+                            'khatkegajanan@gmail.com'
+                        ))
+                        ->setCc($cc ?? [])
+                        ->setBcc($bcc ?? [])
+                        ->setBody($message,'text/html')
+                        ->attach($attach);
+
+                $stream = imap_open("{imap.asia.secureserver.net/imap/ssl/novalidate-cert}", "vaishali.d@sosense.co.in", "welcome123", null, 1, array('DISABLE_AUTHENTICATOR' => 'GSSAPI'));
+                // connect to IMAP SSL (port 993) without Kerberos and no certificate validation
+
+                imap_append($stream,"{imap.asia.secureserver.net/imap/ssl/novalidate-cert}Sent Items",$msg."\r\n","\\Seen");
+                // Saves message to Sent folder and marks it as read
+
+                imap_close($stream);
+                // Close connection to the server when you're done
+        
+                AppQuotationEmail::create([
+                    'to'=>$email,
+                    'cc'=> implode(',', $cc ?? []),
+                    'bcc'=> implode(',', $bcc ?? []),
+                    'quotation_no'=> $quotation->quotation_no,
+                    'subject'=> $subject,
+                    'message'=> $message,
+                    'cust_id'=> $quotation->customer->id,
+                    'quotation_id'=>($is_revised == 1) ? null : $quotation->id,
+                    'revised_quotation_id'=>($is_revised == 1) ? $quotation->id : null,
+                    'created_by'=>$uid
+                    ]);
+
+                $data = ['message'=>'success'];
+                return response()->json($data, 200);
+            } else {
+                return 'email configuration not found';
+            }
+        } catch (Exception $ex) {
+            $data = ['message' => $ex];
+
+            return response()->json($data, 200);
+        }
+    }
+
+    public function updateTc()
+    {
+        $id = $_GET['id'];
+        $val = $_GET['val'];
+        // return $val;
+        $qtn = QuotationTC::find($id);
+        $qtn->update([
+            'description'=>$val,
+        ]);
+        return response()->json($qtn, 200);
+    }
+}

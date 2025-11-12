@@ -1,0 +1,367 @@
+@extends('layouts.master')
+@section('title', 'Quotation')
+@section('style')
+<style>
+.modal {
+  display: none;
+  position: fixed;
+  /* z-index: 1; */
+  padding-top: 100px;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  background-color: rgb(0,0,0);
+  background-color: rgba(0,0,0,0.4);
+}
+
+
+.modal-content {
+  background-color: #fefefe;
+
+  margin: auto;
+  padding: -05px;
+  border: 1px solid #888;
+  width: 50%;
+}
+
+
+.close {
+  color: #ffffff;
+  float: right;
+  font-size: 28px;
+  font-weight: bold;
+
+}
+
+/* .close:hover,
+.close:focus {
+  color: #000;
+  text-decoration: none;
+  cursor: pointer;
+} */
+#msg
+{
+    width: 40;
+    height: 30vh;
+}
+
+
+table.dataTable.dtr-inline.collapsed
+  > tbody
+  > tr[role="row"]
+  > td:first-child:before,
+table.dataTable.dtr-inline.collapsed
+  > tbody
+  > tr[role="row"]
+  > th:first-child:before {
+  top: 28px;
+  left: 14px;
+  border: none;
+  box-shadow: none;
+}
+
+table.dataTable.dtr-inline.collapsed > tbody > tr[role="row"] > td:first-child,
+table.dataTable.dtr-inline.collapsed > tbody > tr[role="row"] > th:first-child {
+  padding-left: 48px;
+}
+
+table.dataTable > tbody > tr.child ul.dtr-details {
+  width: 100%;
+}
+
+table.dataTable > tbody > tr.child span.dtr-title {
+  min-width: 50%;
+}
+
+table.dataTable.dtr-inline.collapsed > tbody > tr > td.child,
+table.dataTable.dtr-inline.collapsed > tbody > tr > th.child,
+table.dataTable.dtr-inline.collapsed > tbody > tr > td.dataTables_empty {
+  padding: 0.75rem 1rem 0.125rem;
+}
+
+div.dataTables_wrapper div.dataTables_length label,
+div.dataTables_wrapper div.dataTables_filter label {
+  margin-bottom: 0;
+}
+
+@media (max-width: 767px) {
+  div.dataTables_wrapper div.dataTables_paginate ul.pagination {
+    -ms-flex-pack: center !important;
+    justify-content: center !important;
+    margin-top: 1rem;
+  }
+}
+.btn-icon {
+  background: #fff;
+}
+.btn-icon .bx {
+  font-size: 20px;
+}
+
+.btn .bx {
+  vertical-align: middle;
+  font-size: 20px;
+}
+
+.dropdown-menu {
+  padding: 0.25rem 0;
+}
+
+.dropdown-item {
+  padding: 0.5rem 1rem;
+}
+
+.badge {
+  padding: 0.5em 0.75em;
+}
+
+.badge-success-alt {
+  background-color: #d7f2c2;
+  color: #7bd235;
+}
+
+.table a {
+  color: #212529;
+}
+
+.table a:hover,
+.table a:focus {
+  text-decoration: none;
+}
+
+table.dataTable {
+  margin-top: 12px !important;
+}
+
+.icon > .bx {
+  display: block;
+  min-width: 1.5em;
+  min-height: 1.5em;
+  text-align: center;
+  font-size: 1.0625rem;
+}
+
+.btn {
+  font-size: 0.9375rem;
+  font-weight: 500;
+  padding: 0.5rem 0.75rem;
+}
+
+.avatar-blue {
+      background-color: #c8d9f1;
+      color: #467fcf;
+    }
+
+    .avatar-pink {
+      background-color: #fcd3e1;
+      color: #f66d9b;
+    }
+</style>
+@endsection
+@section('content')
+<!-- Content Header (Page header) -->
+<div class="page-header">
+    <div class="row align-items-end">
+        <div class="col-lg-8">
+            <div class="page-header-title">
+                <div class="d-inline">
+                    <h4 class="test text-dark">Quotation</h4>
+                </div>
+            </div>
+        </div>
+        <div class="col-lg-4">
+            <div class="page-header-breadcrumb">
+                <ul class="breadcrumb-title">
+                    <li class="breadcrumb-item">
+                        <a href="/home"> <i class="feather icon-home"></i> </a>
+                    </li>
+                    <li class="breadcrumb-item"><a href="">Quotation</a> </li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</div>
+  <!-- /.content-header -->
+<div class="page-body">
+    <div class="container_fluid">
+        @include('flash::message')
+        <div class="card card-info card-outline">
+            <div class="card-header">
+                <h5 class="d-inline">Quotations</h5>
+
+                <a href="{{route('quotations.create')}}" class="btn float-right btn-info btn-sm">Add New</a>
+            </div>
+            <div class="card-body">
+                <table class="table responsive nowrap table-striped table-hover" id="quotation" style="width:100%">
+                    <thead>
+                        <tr class="text-center">
+                            {{-- <th>Sr.No</th> --}}
+                            <th>Quotation No.</th>
+                            <th>Date</th>
+                            <th>Validity Date</th>
+                            <th>Status</th>
+                            <th>Customer Name</th>
+                            <th>Revision</th>
+                            {{-- <th>Quotation Amount(Rs.)</th> --}}
+                            <th>Sale Person Name</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @php
+                        $x = 1;
+                        @endphp
+                        @foreach($quotations as $item)
+
+                        <tr class="text-center">
+                        {{-- <td>{{$x++}}</td> --}}
+                        <td>
+                            <a href="{{ route('quotations.show',$item->id) }}">
+                                <div class="d-flex ">
+                                  {{-- <div class="avatar avatar-blue mr-3">EB</div> --}}
+                                    <img src="{{ $item->template->logo ?? 'http://127.0.0.1:8000/storage/companyLogo/WhatsApp%20Image%202019-12-04%20at%2018.34.13_1579764754.jpeg' }}" alt="" style="width:50px; border-radius:50%" >
+                                  <div class="pl-2">
+                                    <h6 class="font-weight-bold mb-0">{{ $item->customer->company_name}}</h6>
+                                    <p class=" mb-0">{{$item->quotation_no}}</p>
+                                  </div>
+                                </div>
+                              </a>
+                            {{-- <a href="{{ route('quotations.show',$item->id) }}">
+                                {{$item->quotation_no}}</td>
+                            </a> --}}
+                        <td>{{$item->date}}</td>
+                        <td>{{\Carbon\Carbon::create($item->date)->addDays($item->validity)->format('d-M-Y') }}</td>
+                        <td>Open</td>
+                        <td>
+                            {{ $item->customer->contact_PersonName}}
+                        </td>
+                        <td>
+                            @foreach ($item->revision as $rev)
+                            <a href="/show-revised-quotation/{{ $rev->id }}">{{ $rev->quotation_no }}</a>
+                            @endforeach
+                        </td>
+                        {{-- <td>{{'500'}}</td> --}}
+                        <td>{{ $item->user->first_name }}</td>
+                        <td>
+
+                            <a data-toggle="tooltip" data-placement="top" data-original-title="View" href="{{route('quotations.show',$item->id)}}" ><i class="fa fa-eye"></i></a>
+                            <a data-toggle="tooltip" data-placement="top" data-original-title="Edit" class="mx-2" href="{{route('quotations.edit',$item->id)}}" ><i class="ti-pencil"></i></a>
+                            <a data-toggle="tooltip" data-placement="top" data-original-title="Send Quotation" class=" mx-2" onclick="openMailForm(this)"id="{{ $item->id }}" data-revised="0"  href="#" ><i class="fa fa-envelope"></i></a>
+                        </td>
+                        </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+<!-- The Modal -->
+ <div id="myModal" class="modal pt-3" >
+
+  <!-- Modal content -->
+  <div class="modal-content">
+
+  <div class="pb-2" id="head">
+          <div class="p-3 mb-2 bg-primary text-white">
+              <h6 class="d-inline">Send Quotation</h6>
+              {{-- <button type="button" class="close float-right">
+                      <span><i class="fa fa-times text-light"></i></span>
+              </button> --}}
+              {{-- <button type="button" class="close float-right" data-dismiss="modal" id="closebutton">&times;</button> --}}
+              <button type="button" class="close" data-dismiss="modal" aria-label="Close" id="close">
+                    <span aria-hidden="true">&times;</span>
+              </button>
+          </div>
+  </div>
+
+  <div class="col-lg-12 ">
+          <div class="mail-body">
+          <div class="mail-body">
+          <div class="mail-body-content">
+          <form name="myForm" onsubmit="return validateForm()">
+          <div class="form-group">
+          <input type="text" class="form-control" id="to_email" placeholder="To" >
+          </div>
+          <div class="form-group">
+          <div class="row">
+          <div class="col-md-6">
+            <select name="cc" id="cc" multiple>
+            </select>
+          </div>
+          <div class="col-md-6">
+            <select name="bcc" id="bcc" multiple>
+            </select>
+          </div>
+          </div>
+          </div>
+          <div class="form-group">
+          <div class="row">
+              <div class="col-md-12">
+                    <input id="quotation_no" class="form-control" type="text" name="">
+              </div>
+          </div>
+          </div>
+          <div class="form-group">
+          <input type="text" class="form-control" placeholder="Subject" id="subject" name="subject">
+            <span class="text-danger" id="subject-err"></span>
+        </div>
+          <div class="form-group">
+          {{-- <input type="text" class="form-control" placeholder="" id="msg" > --}}
+            <input type="hidden" id="main_quotation" name="quotation_id" value="">
+            <input type="hidden" id="revised_quotation_id" name="quotation_id" value="">
+            <input type="hidden" id="is_revised" name="is_revised" value="">
+          <textarea name="name" class="form-control" id="msg"></textarea>
+          </div>
+          <div class="form-group">
+                <div class="row">
+                    <div class="col-md-12 text-right">
+                    <button type="button" class="btn  btn-info btn-sm" id="submit" name="send">
+                        <i class="fa fa-spinner fa-pulse fa-fw d-none"></i>
+                        <span class="sr-only">Loading...</span>
+                        <span class="submit-text">Send</span>
+                    </button>
+                    </div>
+                </div>
+          </div>
+          </form>
+          </div>
+          </div>
+          </div>
+          </div>
+
+
+  </div>
+
+</div>
+@section('scripts')
+<script src="//cdn.ckeditor.com/4.13.0/standard/ckeditor.js"></script>
+<script>
+    CKEDITOR.replace('msg', {
+      uiColor: '#CCEAEE'
+    });
+    $('#quotation').DataTable({
+        responsive: true,
+        columnDefs: [
+      {
+        responsivePriority: 1,
+        targets: 1
+      },
+      {
+        responsivePriority: 10001,
+        targets: 3
+      },
+      {
+        responsivePriority: 2,
+        targets: -1
+      }
+    ]
+    });
+
+
+  </script>
+@endsection
+
+@endsection
